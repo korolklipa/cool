@@ -1,0 +1,119 @@
+-- LocalScript — YBA Item Collector (Delta) — autoexec safe
+task.spawn(function()
+
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
+
+-- wait for game + character
+if not game:IsLoaded() then game.Loaded:Wait() end
+player.CharacterAdded:Wait() -- ensure spawned once (skip if already)
+if not player.Character then player.CharacterAdded:Wait() end
+player.Character:WaitForChild("HumanoidRootPart")
+
+task.wait(3) -- grace period per your request
+
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+
+local itemSpawns   = workspace:WaitForChild("Item_Spawns", 10)
+if not itemSpawns then warn("no Item_Spawns"); return end
+local itemsFolder  = itemSpawns:WaitForChild("Items", 10)
+
+-- ============= DEBUG CUBE HELPER (declared early so we can drop RED now) ============
+local function makeCube(color, offsetStuds)
+    local hrp = player.Character.HumanoidRootPart
+    local p = Instance.new("Part")
+    p.Size = Vector3.new(2, 2, 2)
+    p.Anchored = true
+    p.CanCollide = false
+    p.Material = Enum.Material.Neon
+    p.Color = color
+    p.CFrame = hrp.CFrame * CFrame.new(offsetStuds, 3, -6)
+    p.Parent = workspace
+    return p
+end
+
+local redCube = makeCube(Color3.fromRGB(255, 0, 0), -2)  -- RED: script started
+print("[YBA] script started — red cube dropped")
+
+-- ================= CONFIG =================
+local STEP_DELAY, STEPS = 0.08, 4
+local LOAD_WAIT, POST_FIRE_WAIT = 1.2, 0.25
+local OFFSET = Vector3.new(0, 3, 0)
+
+-- ============== GUI =====================
+local parentGui
+local ok = pcall(function()
+    if syn and syn.protect_gui then syn.protect_gui(Instance.new("ScreenGui")) end
+end)
+local guiParent = (gethui and gethui()) or CoreGui
+
+if guiParent:FindFirstChild("ItemTeleportGui") then
+    guiParent.ItemTeleportGui:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "ItemTeleportGui"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.Parent = guiParent
+
+local root = Instance.new("Frame")
+root.Size = UDim2.new(0, 240, 0, 360)
+root.Position = UDim2.new(0, 20, 0.5, -180)
+root.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+root.BackgroundTransparency = 0.1
+root.BorderSizePixel = 0
+root.Active = true
+root.Draggable = true
+root.Parent = screenGui
+Instance.new("UICorner", root).CornerRadius = UDim.new(0, 8)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 28)
+title.BackgroundTransparency = 1
+title.Text = "🩸 YBA Item Collector"
+title.Font = Enum.Font.GothamBold
+title.TextSize = 15
+title.TextColor3 = Color3.fromRGB(255, 210, 210)
+title.Parent = root
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -10, 0, 20)
+status.Position = UDim2.new(0, 5, 0, 30)
+status.BackgroundTransparency = 1
+status.Text = "idle"
+status.Font = Enum.Font.Gotham
+status.TextSize = 12
+status.TextColor3 = Color3.fromRGB(180, 180, 180)
+status.Parent = root
+local function setStatus(t) status.Text = t; print("[YBA] "..t) end
+
+local autoBtn = Instance.new("TextButton")
+autoBtn.Size = UDim2.new(1, -20, 0, 32)
+autoBtn.Position = UDim2.new(0, 10, 0, 54)
+autoBtn.BackgroundColor3 = Color3.fromRGB(70, 40, 40)
+autoBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+autoBtn.Font = Enum.Font.GothamBold
+autoBtn.TextSize = 14
+autoBtn.Text = "AUTO FARM: OFF"
+autoBtn.Parent = root
+Instance.new("UICorner", autoBtn)
+
+local rescanBtn = Instance.new("TextButton")
+rescanBtn.Size = UDim2.new(1, -20, 0, 26)
+rescanBtn.Position = UDim2.new(0, 10, 0, 92)
+rescanBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+rescanBtn.TextColor3 = Color3.fromRGB(220, 220, 220)
+rescanBtn.Font = Enum.Font.Gotham
+rescanBtn.TextSize = 12
+rescanBtn.Text = "Rescan Spawns"
+rescanBtn.Parent = root
+Instance.new("UICorner", rescanBtn)
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, -10, 1, -130)
+scroll.Position = UDim2.new(0, 5, 0, 125)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThic
