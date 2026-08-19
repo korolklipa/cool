@@ -1,0 +1,270 @@
+-- LocalScript — YBA Item Collector (Delta) — autoexec safe
+task.spawn(function()
+
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
+
+-- wait for game + character
+if not game:IsLoaded() then game.Loaded:Wait() end
+player.CharacterAdded:Wait() -- ensure spawned once (skip if already)
+if not player.Character then player.CharacterAdded:Wait() end
+player.Character:WaitForChild("HumanoidRootPart")
+
+task.wait(3) -- grace period per your request
+
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+
+local itemSpawns   = workspace:WaitForChild("Item_Spawns", 10)
+if not itemSpawns then warn("no Item_Spawns"); return end
+local itemsFolder  = itemSpawns:WaitForChild("Items", 10)
+
+-- ============= DEBUG CUBE HELPER (declared early so we can drop RED now) ============
+local function makeCube(color, offsetStuds)
+    local hrp = player.Character.HumanoidRootPart
+    local p = Instance.new("Part")
+    p.Size = Vector3.new(2, 2, 2)
+    p.Anchored = true
+    p.CanCollide = false
+    p.Material = Enum.Material.Neon
+    p.Color = color
+    p.CFrame = hrp.CFrame * CFrame.new(offsetStuds, 3, -6)
+    p.Parent = workspace
+    return p
+end
+
+local redCube = makeCube(Color3.fromRGB(255, 0, 0), -2)  -- RED: script started
+print("[YBA] script started — red cube dropped")
+
+-- ================= CONFIG =================
+local STEP_DELAY, STEPS = 0.08, 4
+local LOAD_WAIT, POST_FIRE_WAIT = 1.2, 0.25
+local OFFSET = Vector3.new(0, 3, 0)
+
+-- ============== GUI =====================
+local parentGui
+local ok = pcall(function()
+    if syn and syn.protect_gui then syn.protect_gui(Instance.new("ScreenGui")) end
+end)
+local guiParent = (gethui and gethui()) or CoreGui
+
+if guiParent:FindFirstChild("ItemTeleportGui") then
+    guiParent.ItemTeleportGui:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "ItemTeleportGui"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.Parent = guiParent
+
+local root = Instance.new("Frame")
+root.Size = UDim2.new(0, 240, 0, 360)
+root.Position = UDim2.new(0, 20, 0.5, -180)
+root.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+root.BackgroundTransparency = 0.1
+root.BorderSizePixel = 0
+root.Active = true
+root.Draggable = true
+root.Parent = screenGui
+Instance.new("UICorner", root).CornerRadius = UDim.new(0, 8)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 28)
+title.BackgroundTransparency = 1
+title.Text = "🩸 YBA Item Collector"
+title.Font = Enum.Font.GothamBold
+title.TextSize = 15
+title.TextColor3 = Color3.fromRGB(255, 210, 210)
+title.Parent = root
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -10, 0, 20)
+status.Position = UDim2.new(0, 5, 0, 30)
+status.BackgroundTransparency = 1
+status.Text = "idle"
+status.Font = Enum.Font.Gotham
+status.TextSize = 12
+status.TextColor3 = Color3.fromRGB(180, 180, 180)
+status.Parent = root
+local function setStatus(t) status.Text = t; print("[YBA] "..t) end
+
+local autoBtn = Instance.new("TextButton")
+autoBtn.Size = UDim2.new(1, -20, 0, 32)
+autoBtn.Position = UDim2.new(0, 10, 0, 54)
+autoBtn.BackgroundColor3 = Color3.fromRGB(70, 40, 40)
+autoBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+autoBtn.Font = Enum.Font.GothamBold
+autoBtn.TextSize = 14
+autoBtn.Text = "AUTO FARM: OFF"
+autoBtn.Parent = root
+Instance.new("UICorner", autoBtn)
+
+local rescanBtn = Instance.new("TextButton")
+rescanBtn.Size = UDim2.new(1, -20, 0, 26)
+rescanBtn.Position = UDim2.new(0, 10, 0, 92)
+rescanBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+rescanBtn.TextColor3 = Color3.fromRGB(220, 220, 220)
+rescanBtn.Font = Enum.Font.Gotham
+rescanBtn.TextSize = 12
+rescanBtn.Text = "Rescan Spawns"
+rescanBtn.Parent = root
+Instance.new("UICorner", rescanBtn)
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, -10, 1, -130)
+scroll.Position = UDim2.new(0, 5, 0, 125)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 4
+scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.Parent = root
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 4)
+layout.Parent = scroll
+
+-- =========== CORE ================
+local function getCharacter()
+    local c = player.Character or player.CharacterAdded:Wait()
+    c:WaitForChild("HumanoidRootPart")
+    return c
+end
+
+local function findItemPromptNear(pos, radius)
+    radius = radius or 15
+    local best, bd = nil, math.huge
+    local function consider(pr)
+        if not pr:IsA("ProximityPrompt") then return end
+        if pr.Name:lower():find("interact") then return end
+        local par = pr.Parent
+        if not par then return end
+        local pp
+        if par:IsA("BasePart") then pp = par.Position
+        elseif par:IsA("Model") then
+            local ok2,cf = pcall(par.GetPivot, par)
+            if ok2 then pp = cf.Position end
+        end
+        if not pp then return end
+        local d = (pp - pos).Magnitude
+        if d < bd and d <= radius then best, bd = pr, d end
+    end
+    for _, d in ipairs(itemsFolder:GetDescendants()) do consider(d) end
+    for _, d in ipairs(workspace:GetChildren()) do
+        if d:IsA("ProximityPrompt") then consider(d) end
+    end
+    return best
+end
+
+local function moveTo(pos)
+    local c = getCharacter()
+    local hrp = c.HumanoidRootPart
+    local s = hrp.CFrame
+    local f = CFrame.new(pos + OFFSET)
+    for i = 1, STEPS do
+        hrp.CFrame = s:Lerp(f, i/STEPS)
+        task.wait(STEP_DELAY)
+    end
+end
+
+local function waitForPromptNear(pos, timeout)
+    local t0 = tick()
+    while tick() - t0 < (timeout or LOAD_WAIT) do
+        local p = findItemPromptNear(pos, 20)
+        if p and p.Enabled then return p end
+        task.wait(0.1)
+    end
+    return findItemPromptNear(pos, 20)
+end
+
+local function firePrompt(pr)
+    if not pr or not pr.Parent then return end
+    local old = pr.MaxActivationDistance
+    pr.MaxActivationDistance = 1000
+    pr:InputHoldBegin()
+    task.wait((pr.HoldDuration or 0) + 0.15)
+    pr:InputHoldEnd()
+    pr.MaxActivationDistance = old
+end
+
+local function getSpawnPoints()
+    local p
+        if c:IsA("BasePart") and not c:IsDescendantOf(itemsFolder) then
+            table _, m in ipairs(itemsFolder:GetChildren()) do
+        local pos
+        if m:IsA("Model") then
+            local ok2, cf = pcall(m.GetPivot, m); if ok2 then pos = cf.Position end
+        elseif m:IsA("BasePart") then pos = m.Position end
+        if pos then table.
+
+local collecting, autoFarm = false, false
+
+local function collectOne(pt)
+    setStatus("→ " .. pt.name)
+    moveTo(pt.pos)
+    local pr = waitForPromptNear(pt.pos, LOAD_WAIT)
+    if not pr then setStatus("no prompt @ "..pt.name); return end
+    if not pr.Enabled then setStatus("disabled @ "..pt.name); return end
+    firePrompt(pr)
+    task.wait(POST_FIRE_WAIT)
+    setStatus("✓ " .. pt.name)
+end
+
+local function collectAll()
+    if collecting then return end
+    collecting = true
+    local pts = getSpawnPoints()
+    setStatus(("scanning %d"):format(#pts))
+    for _, p in ipairs(pts) do
+        if not autoFarm and not collecting then break end
+        collectOne(p)
+    end
+    setStatus("done")
+    collecting = false
+end
+
+autoBtn.MouseButton1Click:Connect(function()
+    autoFarm = not autoFarm
+    autoBtn.Text = "AUTO FARM: " .. (autoFarm and "ON" or "OFF")
+    autoBtn.BackgroundColor3 = autoFarm and Color3.fromRGB(50,100,50) or Color3.fromRGB(70,40,40)
+    if autoFarm then
+        task.spawn(function()
+            while autoFarm do collectAll(); task.wait(2) end
+        end)
+    end
+end)
+
+local function populate()
+    for _, c in ipairs(scroll:GetChildren()) do
+        if c:IsA("TextButton") then c:Destroy() end
+    end
+    local pts = getSpawnPoints()
+    for _, p in ipairs(pts) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, -10, 0, 28)
+        b.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
+        b.TextColor3 = Color3.fromRGB(255, 255, 255)
+        b.Font = Enum.Font.Gotham
+        b.TextSize = 12
+        b.Text = p.name
+        b.Parent = scroll
+        Instance.new("UICorner", b)
+        b.MouseButton1Click:Connect(function()
+            task.spawn(function()
+                if collecting then return end
+                collecting = true; collectOne(p); collecting = false
+            end)
+        end)
+    end
+    setStatus(("loaded %d spawns"):format(#pts))
+end
+
+rescanBtn.MouseButton1Click:Connect(populate)
+populate()
+
+-- GREEN cube = fully loaded
+local greenCube = makeCube(Color3.fromRGB(0, 255, 0), 2)
+print("[YBA] fully loaded — green cube dropped")
+setStatus("ready ✓")
+
+end)
