@@ -1,0 +1,166 @@
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+-- Check if prompt is allowed (not inside any Folder)
+local function isDirectlyInWorkspace(prompt)
+	local current = prompt.Parent
+	while current and current ~= workspace do
+		if current:IsA("Folder") then
+			return false
+		end
+		current = current.Parent
+	end
+	return true
+end
+
+-- Get a clean display name for the prompt
+local function getPromptName(prompt)
+	if prompt.ObjectText ~= "" then
+		return prompt.ObjectText
+	elseif prompt.ActionText ~= "" then
+		return prompt.ActionText
+	else
+		return prompt.Name
+	end
+end
+
+-- Teleport & Fire Logic
+local function teleportAndTrigger(targetPrompt)
+	local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+	local rootPart = character:WaitForChild("HumanoidRootPart")
+	
+	if not targetPrompt or not targetPrompt.Parent then return end
+	
+	-- Resolve physical BasePart
+	local promptPart = targetPrompt.Parent
+	if not promptPart:IsA("BasePart") then
+		if promptPart:IsA("Attachment") then
+			promptPart = promptPart.Parent
+		elseif targetPrompt:FindFirstAncestorWhichIsA("BasePart") then
+			promptPart = targetPrompt:FindFirstAncestorWhichIsA("BasePart")
+		end
+	end
+	
+	if promptPart and promptPart:IsA("BasePart") then
+		rootPart.CFrame = promptPart.CFrame * CFrame.new(0, 0, -3)
+		task.wait(0.2)
+		fireproximityprompt(targetPrompt)
+	end
+end
+
+-- --- GUI SETUP ---
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "PromptListGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.new(0, 220, 0, 300)
+mainFrame.Position = UDim2.new(0, 20, 0.5, -150)
+mainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+mainFrame.BackgroundTransparency = 0.1
+mainFrame.Parent = screenGui
+
+local frameCorner = Instance.new("UICorner")
+frameCorner.CornerRadius = UDim.new(0, 8)
+frameCorner.Parent = mainFrame
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Name = "Title"
+titleLabel.Size = UDim2.new(1, 0, 0, 35)
+titleLabel.BackgroundTransparency = 1
+titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLabel.TextSize = 16
+titleLabel.Font = Enum.Font.SourceSansBold
+titleLabel.Text = "Active Prompts"
+titleLabel.Parent = mainFrame
+
+local scrollFrame = Instance.new("ScrollingFrame")
+scrollFrame.Name = "PromptList"
+scrollFrame.Size = UDim2.new(1, -20, 1, -45)
+scrollFrame.Position = UDim2.new(0, 10, 0, 35)
+scrollFrame.BackgroundTransparency = 1
+scrollFrame.ScrollBarThickness = 4
+scrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+scrollFrame.Parent = mainFrame
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Padding = UDim.new(0, 6)
+listLayout.Parent = scrollFrame
+
+-- Automatically resize canvas as entries are added/removed
+listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	scrollFrame.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y)
+end)
+
+-- --- DYNAMIC PROMPT MANAGEMENT ---
+local promptButtons = {}
+
+local function addPromptEntry(prompt)
+	if not prompt:IsA("ProximityPrompt") then return end
+	if not isDirectlyInWorkspace(prompt) then return end
+	if promptButtons[prompt] then return end
+	
+	local buttonName = getPromptName(prompt)
+	
+	local entryButton = Instance.new("TextButton")
+	entryButton.Name = buttonName
+	entryButton.Size = UDim2.new(1, -6, 0, 32)
+	entryButton.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+	entryButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+	entryButton.TextSize = 14
+	entryButton.Font = Enum.Font.SourceSansSemibold
+	entryButton.Text = buttonName
+	entryButton.Parent = scrollFrame
+	
+	local btnCorner = Instance.new("UICorner")
+	btnCorner.CornerRadius = UDim.new(0, 6)
+	btnCorner.Parent = entryButton
+	
+	-- Connect Click Event
+	entryButton.MouseButton1Click:Connect(function()
+		teleportAndTrigger(prompt)
+	end)
+	
+	promptButtons[prompt] = entryButton
+	
+	-- Clean up if prompt gets destroyed/removed from game
+	prompt.AncestryChanged:Connect(function(_, parent)
+		if not parent or not isDirectlyInWorkspace(prompt) then
+			if promptButtons[prompt] then
+				promptButtons[prompt]:Destroy()
+				promptButtons[prompt] = nil
+			end
+		end
+	end)
+end
+
+local function removePromptEntry(prompt)
+	if promptButtons[prompt] then
+		promptButtons[prompt]:Destroy()
+		promptButtons[prompt] = nil
+	end
+end
+
+-- Initialize existing prompts in workspace
+for _, object in ipairs(workspace:GetDescendants()) do
+	if object:IsA("ProximityPrompt") then
+		addPromptEntry(object)
+	end
+end
+
+-- Listen for new prompts or removed prompts dynamically
+workspace.DescendantAdded:Connect(function(descendant)
+	if descendant:IsA("ProximityPrompt") then
+		task.wait(0.1) -- Brief pause to ensure parent structure settles
+		addPromptEntry(descendant)
+	end
+end)
+
+workspace.DescendantRemoving:Connect(function(descendant)
+	if descendant:IsA("ProximityPrompt") then
+		removePromptEntry(descendant)
+	end
+end)
