@@ -1,6 +1,6 @@
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
- 
+  
 -- Check if prompt is allowed (not inside any Folder)
 local function isDirectlyInWorkspace(prompt)
 	local current = prompt.Parent
